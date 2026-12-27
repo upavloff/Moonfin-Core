@@ -177,6 +177,21 @@ int? transcodeAudioStreamIndex(
   );
 }
 
+/// Whether [item] has a track a transcoded download leaves out of the file:
+/// a second audio track or any subtitle.
+bool transcodingDropsTracks(AggregatedItem item) {
+  final sourceStreams = item.mediaSources.firstOrNull?['MediaStreams'];
+  final streams = item.mediaStreams.isNotEmpty || sourceStreams is! List
+      ? item.mediaStreams
+      : sourceStreams.whereType<Map>().map((s) => s.cast<String, dynamic>());
+  var audioTracks = 0;
+  for (final stream in streams) {
+    if (stream['Type'] == 'Subtitle') return true;
+    if (stream['Type'] == 'Audio' && ++audioTracks > 1) return true;
+  }
+  return false;
+}
+
 Duration? runtimeForEstimate(AggregatedItem item) {
   final runtime = item.runtime;
   if (runtime != null && runtime.inMilliseconds > 0) {

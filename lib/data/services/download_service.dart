@@ -19,7 +19,6 @@ import '../../auth/repositories/server_repository.dart';
 import '../../l10n/current_app_localizations.dart';
 import '../../platform/device_storage.dart';
 import '../../platform/ios_storage.dart';
-import '../../playback/subtitle_formats.dart';
 import '../../preference/user_preferences.dart';
 import '../../util/disk_free_space.dart';
 import '../../util/download_grouping.dart' show downloadNotificationLabel;
@@ -44,6 +43,7 @@ import 'media3_transmux_downloader.dart';
 import 'media_server_client_factory.dart';
 import 'media_store_service.dart';
 import 'storage_path_service.dart';
+import 'subtitle_sidecars.dart';
 import 'web_download_helper.dart';
 
 class DownloadProgress {
@@ -2335,6 +2335,13 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
     }
   }
 
+  /// Whether a transcoded download from the browser keeps one audio track
+  /// and no subtitles. Jellyfin's converter maps a single audio stream, and
+  /// the browser saves one file per link. Silo's server-made copies keep
+  /// every audio track.
+  bool get browserTranscodeKeepsOneAudioTrack =>
+      PlatformDetection.isWeb && _serverDownloads == null;
+
   /// See [FeatureDetector.supportsTranscodedDownloads].
   bool get canDownloadTranscoded =>
       _client.features.supportsTranscodedDownloads;
@@ -2469,6 +2476,7 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
         );
         final fileName = _buildFileName(fullItem, quality);
         triggerBrowserDownload(url, fileName);
+        await _saveBrowserSubtitles(fullItem, fileName);
       } catch (e) {
         _emitError('Download failed: ${item.name} (${e.toString()})');
       }
@@ -3855,12 +3863,7 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
     } catch (_) {}
   }
 
-  Future<void> _downloadExternalSubtitles(
-    AggregatedItem item,
-    Directory dir,
-    String fileNameBase,
-  ) async {
-    final mediaSourceId = _primaryMediaSourceId(item);
+  List<SidecarSubtitle> _sidecarSubtitlesOf(AggregatedItem item) {
     final rawMediaSources = (item.rawData['MediaSources'] as List?) ?? const [];
     final streams = item.mediaStreams.isNotEmpty
         ? item.mediaStreams
@@ -3872,41 +3875,75 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
                     .map((m) => m.cast<String, dynamic>())
                     .toList()
               : const <Map<String, dynamic>>[]);
-    if (streams.isEmpty) return;
+    return sidecarSubtitles(
+      streams,
+      itemId: item.id,
+      mediaSourceId: _primaryMediaSourceId(item),
+      serverType: _client.serverType,
+    );
+  }
 
+  String _absoluteServerUrl(String url) =>
+      url.startsWith('http') ? url : '${_client.baseUrl}$url';
+
+  Future<void> _downloadExternalSubtitles(
+    AggregatedItem item,
+    Directory dir,
+    String fileNameBase,
+  ) async {
     final authOptions = Options(headers: _buildAuthHeaders());
-    for (final stream in streams) {
-      if (stream['Type'] != 'Subtitle') continue;
-      // External files download as-is. Embedded text and PGS subs the server
-      // can extract also get saved as sidecars, which is the only subtitle
-      // path a transcoded download has since the transcoded file carries none.
-      final isExternal = stream['IsExternal'] == true;
-      final supportsExternal = stream['SupportsExternalStream'] == true;
-      final ext = canonicalSubtitleCodec(stream['Codec'] as String?);
-      final isPgs = ext == 'pgssub';
-      // Emby flags embedded PGS as not extractable but serves it as .sup, and
-      // answers .pgssub with an empty file. Jellyfin only takes .pgssub.
-      if (!isExternal && !supportsExternal && !isPgs) continue;
-      final index = stream['Index'] as int? ?? 0;
-      final format = isPgs && _client.serverType == ServerType.emby
-          ? 'sup'
-          : ext;
-      // DeliveryUrl is computed by the server during PlaybackInfo and is often
-      // absent from the plain item metadata. Fall back to the stable subtitle
-      // stream endpoint so offline downloads match the streaming path.
-      var deliveryUrl = stream['DeliveryUrl'] as String?;
-      if (deliveryUrl == null || deliveryUrl.isEmpty) {
-        deliveryUrl =
-            '/Videos/${item.id}/$mediaSourceId/Subtitles/$index/0/Stream.$format';
-      }
-      final subUrl = deliveryUrl.startsWith('http')
-          ? deliveryUrl
-          : '${_client.baseUrl}$deliveryUrl';
-      final subPath = '${dir.path}/${fileNameBase}_sub_$index.$ext';
+    for (final subtitle in _sidecarSubtitlesOf(item)) {
+      final subPath =
+          '${dir.path}/${fileNameBase}_sub_${subtitle.index}.${subtitle.codec}';
       if (await File(subPath).exists()) continue;
       try {
-        await _downloadDio.download(subUrl, subPath, options: authOptions);
+        await _downloadDio.download(
+          _absoluteServerUrl(subtitle.url),
+          subPath,
+          options: authOptions,
+        );
       } catch (_) {}
+    }
+  }
+
+  /// Saves each subtitle file of a browser download beside the film, named
+  /// for PC players to load on their own. The browser keeps only one file per
+  /// link, so without this a film loses every subtitle the server keeps as a
+  /// separate file, and a converted copy loses all of them.
+  Future<void> _saveBrowserSubtitles(
+    AggregatedItem item,
+    String filmFileName,
+  ) async {
+    final subtitles = _sidecarSubtitlesOf(item);
+    if (subtitles.isEmpty) return;
+    final extensionIndex = filmFileName.lastIndexOf('.');
+    final names = browserSubtitleFileNames(
+      subtitles,
+      extensionIndex > 0
+          ? filmFileName.substring(0, extensionIndex)
+          : filmFileName,
+    );
+    // Fetched with the session's headers and handed to the browser as bytes.
+    // A plain link to the subtitle route would put the access token in the
+    // browser's download history, and a browser ignores a link's download
+    // name when the server is on another origin than Moonfin Web, so it
+    // could open the text file in a tab instead of saving it.
+    final options = Options(
+      headers: _buildAuthHeaders(),
+      responseType: ResponseType.bytes,
+    );
+    for (var i = 0; i < subtitles.length; i++) {
+      try {
+        final response = await _downloadDio.get<List<int>>(
+          _absoluteServerUrl(subtitles[i].url),
+          options: options,
+        );
+        final bytes = response.data;
+        if (bytes == null || bytes.isEmpty) continue;
+        saveBytesInBrowser(bytes, names[i]);
+      } catch (e) {
+        debugPrint('[Download] Subtitle ${names[i]} not saved: $e');
+      }
     }
   }
 

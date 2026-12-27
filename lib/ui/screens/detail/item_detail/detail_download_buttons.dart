@@ -743,6 +743,11 @@ class _DownloadButtonState extends State<_DownloadButton> {
           ? AppLocalizations.of(context).downloadAllQuality
           : AppLocalizations.of(context).downloadQuality,
       items: items ?? const [],
+      note:
+          service.browserTranscodeKeepsOneAudioTrack &&
+              [item, ...?items].any(transcodingDropsTracks)
+          ? AppLocalizations.of(context).browserDownloadTranscodedTracksNote
+          : null,
       header: keepRow,
     );
     if (quality == null || !context.mounted) return;
