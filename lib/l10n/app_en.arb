@@ -16759,10 +16759,6 @@
     "@autoDownloadTranscodedForegroundNote": {
         "description": "Shown under transcoded options when choosing the quality of an auto-download subscription"
     },
-    "browserDownloadTranscodedTracksNote": "Transcoded qualities keep one audio language and no subtitles inside the file. Original keeps every audio language. Subtitles also download as separate files.",
-    "@browserDownloadTranscodedTracksNote": {
-        "description": "Shown at the top of the browser's download quality list when the item has several audio tracks or any subtitle"
-    },
     "autoDownloadTranscodedRunningNote": "Transcoded downloads can't resume after an interruption and start over from the beginning. Original quality can resume.",
     "@autoDownloadTranscodedRunningNote": {
         "description": "Shown under a running transcoded download that a subscription queued"

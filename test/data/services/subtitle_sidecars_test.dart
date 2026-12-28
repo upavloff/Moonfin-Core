@@ -1,7 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:moonfin/data/models/aggregated_item.dart';
 import 'package:moonfin/data/services/subtitle_sidecars.dart';
-import 'package:moonfin/util/download_utils.dart';
 import 'package:server_core/server_core.dart';
 
 // The streams Jellyfin 12.4 reports for a film with two audio tracks, four
@@ -38,32 +36,5 @@ void main() {
       'Test Film (2020).7.en.srt',
       'Test Film (2020).en.sup',
     ]);
-  });
-
-  // The browser's quality list warns that a transcoded copy keeps one audio
-  // language and no subtitles, only for items that would lose something.
-  test('a film loses tracks to transcoding only with a second audio '
-      'track or a subtitle', () {
-    AggregatedItem film(List<Map<String, dynamic>> streams) => AggregatedItem(
-      id: 'a921ef11a5c4a6e78fe7e5d7a8396da0',
-      serverId: 'server',
-      rawData: {
-        'Type': 'Movie',
-        'MediaSources': [
-          {'Id': 'a921ef11a5c4a6e78fe7e5d7a8396da0', 'MediaStreams': streams},
-        ],
-      },
-    );
-
-    expect(transcodingDropsTracks(film(_streams)), isTrue);
-    expect(transcodingDropsTracks(film([_streams[2], _streams[3]])), isFalse);
-    expect(
-      transcodingDropsTracks(film([_streams[2], _streams[3], _streams[4]])),
-      isTrue,
-    );
-    expect(
-      transcodingDropsTracks(film([_streams[2], _streams[3], _streams[5]])),
-      isTrue,
-    );
   });
 }

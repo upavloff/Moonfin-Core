@@ -2335,13 +2335,6 @@ class DownloadService extends ChangeNotifier implements AutoDownloadDownloader {
     }
   }
 
-  /// Whether a transcoded download from the browser keeps one audio track
-  /// and no subtitles. Jellyfin's converter maps a single audio stream, and
-  /// the browser saves one file per link. Silo's server-made copies keep
-  /// every audio track.
-  bool get browserTranscodeKeepsOneAudioTrack =>
-      PlatformDetection.isWeb && _serverDownloads == null;
-
   /// See [FeatureDetector.supportsTranscodedDownloads].
   bool get canDownloadTranscoded =>
       _client.features.supportsTranscodedDownloads;
